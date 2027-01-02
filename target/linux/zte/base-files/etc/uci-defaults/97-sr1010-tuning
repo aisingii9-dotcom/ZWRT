@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# SR1010 tuning defaults with their own marker, so they still apply when
+# upgrading from a build whose 98-sr1010-defaults already ran and whose
+# config was preserved via the shared overlay.
+
+. /lib/functions.sh
+[ "$(board_name)" = "zte,zx279133-sr1010" ] || exit 0
+[ "$(uci -q get system.@system[0].sr1010_tuning)" = 1 ] && exit 0
+
+# BBR congestion control (kmod-tcp-bbr is in the target default packages;
+# fw4 applies firewall.@defaults[0].tcpcca on start/reload).
+uci -q set firewall.@defaults[0].tcpcca='bbr'
+
+uci -q set system.@system[0].sr1010_tuning='1'
+uci -q commit
+exit 0

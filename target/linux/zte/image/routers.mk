@@ -23,7 +23,8 @@ define Device/zte_zxslc-sr1010
   SUPPORTED_DEVICES := zte,zx279133-sr1010
   DEVICE_PACKAGES := $(ZTE_SR1010_COMMON_PACKAGES) \
 	zte-sr1010-shared-overlay \
-	luci-app-zte-fwslot luci-i18n-zte-fwslot-zh-cn
+	luci-app-zte-fwslot luci-i18n-zte-fwslot-zh-cn \
+	flowproxy-rust
   IMAGES := $(if $(and $(SR1010_UBOOT_BIN),$(SR1010_HEADER_BIN)),sysupgrade.bin)
   IMAGE/sysupgrade.bin := sr1010-firmware
 endef

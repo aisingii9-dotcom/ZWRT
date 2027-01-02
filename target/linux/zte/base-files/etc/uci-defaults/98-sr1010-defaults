@@ -18,6 +18,10 @@ uci -q set luci.main.lang='zh_cn'
 uci -q set firewall.@defaults[0].flow_offloading='1'
 uci -q set firewall.@defaults[0].flow_offloading_hw='1'
 
+# BBR congestion control (kmod-tcp-bbr is in the target default packages;
+# fw4 applies firewall.@defaults[0].tcpcca on start/reload).
+uci -q set firewall.@defaults[0].tcpcca='bbr'
+
 # The NIC has two hardware RX queues with their own IRQs, pinned to one CPU each
 # by the driver. Software packet steering on top of that is not wanted.
 uci -q set network.@globals[0].packet_steering='0'

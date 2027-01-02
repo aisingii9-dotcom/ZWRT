@@ -1,0 +1,126 @@
+name: SR1010 dual-slot build (polo branch)
+
+# Builds zte_zxslc-sr1010 (dual-slot) WITHOUT vendor bootloader blobs:
+# the vendor sr1010-uboot.bin / sr1010-header.bin must never enter this
+# public fork. CI synthesizes placeholder components that only satisfy
+# sr1010-mkfw.py format checks, so the sysupgrade.bin produced here is a
+# CONTAINER for the real kernel FIT + squashfs rootfs and must NEVER be
+# flashed. The flashable package is repacked locally with the real
+# components extracted from the device/community package.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - polo-sr1010-dual
+
+concurrency:
+  group: sr1010-dual-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          sudo docker image prune -af || true
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk gettext gcc-multilib \
+            g++-multilib git gnutls-dev gperf haveged help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev \
+            libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
+            libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano \
+            ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo uglifyjs \
+            upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: dl
+          key: zwrt-dl-${{ hashFiles('feeds.conf.default') }}
+          restore-keys: zwrt-dl-
+
+      - name: Feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Configure SR1010 dual-slot
+        run: |
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_zxslc-sr1010=y
+          CONFIG_PACKAGE_flowproxy-rust=y
+          EOF
+          make defconfig
+          grep -E "DEVICE_zte_zxslc-sr1010|PACKAGE_flowproxy-rust" .config
+
+      - name: Synthesize placeholder container components (DO NOT FLASH)
+        run: |
+          python3 - <<'PYEOF'
+          import struct, zlib
+          # Placeholder U-Boot: zeros plus the exact instruction bytes
+          # sr1010-mkfw.py expects to patch (offsets from UBOOT_PATCHES).
+          uboot = bytearray(0x180000)
+          for ofs, old in [
+              (0x11AF0, "e00000b4"), (0x32B58, "9476ff97"),
+              (0x33778, "1321b1d2"), (0x33788, "0120b152"),
+              (0x33794, "0320b1d2"), (0x337B8, "0020b1d2"),
+              (0x338A0, "0021b1d2"),
+          ]:
+              uboot[ofs:ofs+4] = bytes.fromhex(old)
+          hdr = bytearray(512)
+          hdr[0xF4:0xF4+16] = bytes.fromhex("333333336666666699999999cccccccc")
+          struct.pack_into("<I", hdr, 0x98, zlib.crc32(bytes(uboot)) & 0xFFFFFFFF)
+          struct.pack_into("<I", hdr, 0xA4, zlib.crc32(bytes(hdr[:0xA4])) & 0xFFFFFFFF)
+          struct.pack_into("<I", hdr, 0x1FC, zlib.crc32(bytes(hdr[:0x1FC])) & 0xFFFFFFFF)
+          open("/tmp/container-uboot.bin", "wb").write(uboot)
+          open("/tmp/container-header.bin", "wb").write(hdr)
+          print("placeholder container components written (never flash)")
+          PYEOF
+
+      - name: Download sources
+        run: make download -j$(nproc)
+
+      - name: Build
+        env:
+          SR1010_UBOOT_BIN: /tmp/container-uboot.bin
+          SR1010_HEADER_BIN: /tmp/container-header.bin
+        run: |
+          make -j$(nproc) || make -j1 V=s
+          ls -la bin/targets/zte/zx279133/
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p artifact
+          cp -v bin/targets/zte/zx279133/* artifact/ || true
+          cd artifact
+          for f in *squashfs-sysupgrade.bin; do
+            [ -e "$f" ] && mv -v "$f" "CONTAINER-DO-NOT-FLASH-$f"
+          done
+          cd ..
+          # Intermediate kernel FIT / rootfs as a second extraction source
+          find build_dir -path "*linux-zte_zx279133*" \( -name "root.squashfs" -o -name "image-zx279133-sr1010.itb" \) \
+            -exec cp -v {} artifact/ \; || true
+          ls -la artifact/
+          (cd artifact && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sr1010-dual-container
+          path: artifact/
+          retention-days: 7
+          if-no-files-found: error
